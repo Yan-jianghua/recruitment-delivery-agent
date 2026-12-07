@@ -2,6 +2,10 @@ fastapi==0.162.2
 # 认证模块直接使用 Pydantic，记录当前已经安装的版本。
 pydantic==2.14.3
 uvicorn==0.54.0
+# 数据库：SQLAlchemy 把 Python 类和数据表对应起来；psycopg 是连接 PostgreSQL 的驱动。
+# [binary]：连同编译好的 PostgreSQL 客户端库一起装，电脑上不用另外安装 PostgreSQL。
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.9
 pytest==9.2.0
 httpx==0.28.1
 
