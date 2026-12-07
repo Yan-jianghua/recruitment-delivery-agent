@@ -2,3 +2,6 @@
 [tool.mypy]
 # 比较的两边类型不可能相等时报错，例如拿整份同意书去和一个状态值比较
 strict_equality = true
+# 打开 pydantic 自带的 mypy 插件：让 mypy 知道 BaseSettings 的字段会从环境变量和 .env 里来，
+# 写 Settings() 时不用手动传 database_url
+plugins = ["pydantic.mypy"]

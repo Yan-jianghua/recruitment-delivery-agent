@@ -6,6 +6,10 @@ uvicorn==0.54.0
 # [binary]：连同编译好的 PostgreSQL 客户端库一起装，电脑上不用另外安装 PostgreSQL。
 sqlalchemy==2.1.10
 psycopg[binary]==3.3.9
+#迁移：把数据库结构的每一次改动记成一个版本，可以按顺序升级或降级
+alembic==1.20.1
+# 配置：从环境变量和 .env 文件读取配置（比如数据库地址），密码不用写进代码。
+pydantic-settings==2.16.4
 pytest==9.2.0
 httpx==0.28.1
 
