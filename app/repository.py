@@ -1,12 +1,25 @@
-"""内存数据仓库：把“查数据”的代码包在一个类里。
-接口只调用仓库的方法拿数据，不关心数据存在哪里。现在
-数据放在内存里的列表中；
-后面换成数据库，只要新仓库提供同样的方法，接口代码一行都不用改。
+"""数据仓库：把“查数据”的代码包在一个类里。
+接口只调用仓库的方法拿数据，不关心数据存在哪里。这个文件里有三样东西：
+- Repository：仓库的“约定”，规定必须有哪四个方法；
+- InMemoryRepository 和演示数据：数据放在内存列表里，测试和导入脚本在用；
+- get_repository：接口用的依赖，W8 起返回数据库仓库（app/db/repository.py）。
 每个查询都要带上这个 tenant_id：两家公司可能各有一个编号叫cand-1的候选人
 """
 
 from dataclasses import dataclass
 
+# 标准库 typing：
+# Annotated  给类型附加说明，这里用来写 FastAPI 的依赖（app/api 里用过）
+# Protocol   "约定"：只规定要有哪些方法，不要求继承
+from typing import Annotated, Protocol
+
+# Depends：声明依赖（W1 学过）；Session：数据库会话（W8 第 2 步）
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
+# 我们自己的代码：数据库版仓库，以及"每个请求一个会话"的依赖
+from app.db.repository import SqlRepository
+from app.db.session import get_session
 from app.domain.models import (
     AclEntry,
     Action,
@@ -15,6 +28,26 @@ from app.domain.models import (
     ConsentStatus,
     Resume,
 )
+
+
+class Repository(Protocol):
+    """仓库的“约定”：只规定必须有哪四个方法，不管数据放在哪里。
+
+    InMemoryRepository 和 SqlRepository 都没有继承它，但都有这四个方法，
+    参数和返回类型也一样，mypy 就认为它们都符合约定。
+    接口只认这个约定，所以换仓库时，接口代码不用改。
+    """
+
+    # 方法体只写 ...：约定只管"长什么样"，不管"怎么做"
+    def get_candidate(self, tenant_id: str, candidate_id: str) -> Candidate | None: ...
+
+    def get_resume(self, tenant_id: str, candidate_id: str) -> Resume | None: ...
+
+    def get_consent(
+        self, tenant_id: str, candidate_id: str
+    ) -> ConsentRecord | None: ...
+
+    def list_acl_entries(self, tenant_id: str, candidate_id: str) -> list[AclEntry]: ...
 
 
 @dataclass
@@ -106,7 +139,7 @@ DEMO_ACL_ENTRIES = [
     AclEntry("tenant-1", "admin-1", "cand-5", Action.READ_RESUME),
 ]
 
-# 演示用的仓库：程序启动时创建一次，所有请求共用这一个。
+# 演示用的内存仓库：测试在用它（tests/conftest.py 和 tests/test_repository.py）。
 DEMO_REPOSITORY = InMemoryRepository(
     candidates=DEMO_CANDIDATES,
     resumes=DEMO_RESUMES,
@@ -115,8 +148,14 @@ DEMO_REPOSITORY = InMemoryRepository(
 )
 
 
-def get_repository() -> InMemoryRepository:
-    """依赖:接口要查数据时，就声明依赖它
-    测试时可以用 dependency_overrides 换成别的仓库；W8
-    换成数据库仓库时，也只改这里"""
-    return DEMO_REPOSITORY
+def get_repository(
+    session: Annotated[Session, Depends(get_session)],
+) -> Repository:
+    """依赖：接口要查数据时，就声明依赖它。
+
+    FastAPI 先运行 get_session，给这个请求开一个会话，再把会话传进来，
+    这里用它创建数据库仓库。请求处理完，get_session 负责关闭会话。
+    测试时用 dependency_overrides 换成内存仓库（见 tests/conftest.py），
+    换掉以后，get_session 根本不会运行，测试不需要数据库。
+    """
+    return SqlRepository(session)

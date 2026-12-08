@@ -15,6 +15,9 @@ from app.auth import get_token_table
 from app.domain.models import Principal, Role
 from app.main import app
 
+# 内存版演示仓库，以及要被替换的"仓库依赖"
+from app.repository import DEMO_REPOSITORY, get_repository
+
 # 测试专用的假用户和假令牌表，只在测试里用，不是演示令牌。
 EMPLOYEE_A = Principal(
     user_id="user-a",
@@ -35,6 +38,9 @@ TEST_TOKEN_TABLE = {"test-token-a": EMPLOYEE_A, "test-token-admin": ADMIN}
 def client() -> Iterator[TestClient]:
     # 替换依赖：接口原本要读本地令牌文件，测试时改用上面的假令牌表。
     app.dependency_overrides[get_token_table] = lambda: TEST_TOKEN_TABLE
+    # 替换依赖：接口原本要查数据库，测试时改用内存仓库（W9 再换成测试数据库）。
+    app.dependency_overrides[get_repository] = lambda: DEMO_REPOSITORY
     yield TestClient(app)
     # 收尾：去掉替换，免得影响别的测试。
     app.dependency_overrides.pop(get_token_table, None)
+    app.dependency_overrides.pop(get_repository, None)

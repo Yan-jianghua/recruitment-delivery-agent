@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.auth import get_current_principal
 from app.domain.models import Principal, Reason
 from app.domain.policy import check_resume_access
-from app.repository import InMemoryRepository, get_repository
+from app.repository import Repository, get_repository
 
 router = APIRouter()
 
@@ -38,7 +38,7 @@ def candidate_not_found() -> HTTPException:
 def read_resume(
     candidate_id: str,
     principal: Annotated[Principal, Depends(get_current_principal)],
-    repo: Annotated[InMemoryRepository, Depends(get_repository)],
+    repo: Annotated[Repository, Depends(get_repository)],
 ) -> ResumeResponse:
     """查看候选人简历的正文。身份只认令牌，不看请求里自己填的公司或用户"""
     candidate = repo.get_candidate(principal.tenant_id, candidate_id)
