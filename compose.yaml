@@ -44,6 +44,7 @@ services:
 
   # 1. 模型网关服务（唯一持有模型厂商 API Key，提供 OpenAI 兼容对话/向量/重排）
   model-gateway:
+    image: rda-backend:1.0.0
     build: .
     command: ["python", "-m", "uvicorn", "services.model_gateway.main:app", "--host", "0.0.0.0", "--port", "8001"]
     environment:
@@ -63,7 +64,7 @@ services:
 
   # 2. 独立权限治理检索服务
   retrieval:
-    build: .
+    image: rda-backend:1.0.0
     command: ["python", "-m", "uvicorn", "services.retrieval.main:app", "--host", "0.0.0.0", "--port", "8002"]
     environment:
       RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
@@ -80,7 +81,7 @@ services:
 
   # 3. MCP 工具服务（T0~T3 分级与权限复验）
   mcp-tools:
-    build: .
+    image: rda-backend:1.0.0
     command: ["python", "-m", "uvicorn", "services.mcp_tools.main:app", "--host", "0.0.0.0", "--port", "8003"]
     environment:
       RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
@@ -98,7 +99,7 @@ services:
 
   # 4. LangGraph 风格招聘交付 Agent 服务
   agent:
-    build: .
+    image: rda-backend:1.0.0
     command: ["python", "-m", "uvicorn", "services.agent.main:app", "--host", "0.0.0.0", "--port", "8004"]
     environment:
       RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
@@ -122,7 +123,7 @@ services:
 
   # 5. 主业务与认证 API 服务
   api:
-    build: .
+    image: rda-backend:1.0.0
     command: ["sh", "-c", "python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     environment:
       RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
@@ -158,17 +159,21 @@ services:
       timeout: 5s
       retries: 5
 
-  # 6. React + TypeScript 前端控制台
+  # 6. React + TypeScript 生产构建前端（Nginx 托管并反代 /api）
   frontend:
+    image: rda-frontend:1.0.0
     build: ./frontend
     profiles: ["full"]
-    environment:
-      VITE_API_BASE_URL: http://127.0.0.1:8000
     depends_on:
       api:
         condition: service_healthy
     ports:
-      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:

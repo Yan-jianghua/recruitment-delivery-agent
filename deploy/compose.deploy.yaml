@@ -1,0 +1,153 @@
+name: rda
+
+# 生产/离线镜像部署编排文件（无需源代码，直接加载 rda-backend:1.0.0 与 rda-frontend:1.0.0 镜像启动）
+services:
+  db:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rda}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-rda}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rda} -d ${POSTGRES_DB:-rda}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  model-gateway:
+    image: rda-backend:1.0.0
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "services.model_gateway.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      MGW_INTERNAL_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-change-me-internal-token}
+      MGW_MOCK_MODE: ${MGW_MOCK_MODE:-true}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  retrieval:
+    image: rda-backend:1.0.0
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "services.retrieval.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-change-me-internal-token}
+    depends_on:
+      model-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mcp-tools:
+    image: rda-backend:1.0.0
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "services.mcp_tools.main:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-change-me-internal-token}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  agent:
+    image: rda-backend:1.0.0
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "services.agent.main:app", "--host", "0.0.0.0", "--port", "8004"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-change-me-internal-token}
+      RDA_MODEL_GATEWAY_URL: http://model-gateway:8001
+      RDA_MCP_SERVICE_URL: http://mcp-tools:8003
+    depends_on:
+      db:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+      mcp-tools:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    image: rda-backend:1.0.0
+    restart: unless-stopped
+    command: ["sh", "-c", "python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-change-me-internal-token}
+      RDA_MODEL_GATEWAY_URL: http://model-gateway:8001
+      RDA_RETRIEVAL_SERVICE_URL: http://retrieval:8002
+      RDA_MCP_SERVICE_URL: http://mcp-tools:8003
+      RDA_AGENT_SERVICE_URL: http://agent:8004
+      RDA_REDIS_URL: redis://redis:6379/0
+      RDA_JWT_SECRET: ${RDA_JWT_SECRET:-}
+      RDA_DEMO_TOKENS_FILE: /srv/rda/local/demo_tokens.json
+    volumes:
+      - ./local:/srv/rda/local:ro
+      - private_storage:/srv/rda/data/private_storage
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+      retrieval:
+        condition: service_healthy
+      mcp-tools:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    ports:
+      - "${API_BIND:-127.0.0.1:8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    image: rda-frontend:1.0.0
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1:5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+  private_storage:

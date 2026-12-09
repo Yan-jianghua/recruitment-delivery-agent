@@ -1,0 +1,27 @@
+# 严格排除敏感文件、开发缓存和本地构建产物，避免进入 Docker 镜像层
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.venv
+.claude
+.idea
+.vscode
+.mypy_cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+pytest-of-*
+local
+data
+uploads
+logs
+*.log
+dist-docker
+frontend/node_modules
+frontend/dist
+docs
+tests
+evals

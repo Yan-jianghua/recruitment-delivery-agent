@@ -1,0 +1,16 @@
+{
+  "tokens": {
+    "replace-with-recruiter-demo-token": {
+      "user_id": "user-a",
+      "tenant_id": "tenant-1",
+      "role": "recruiter",
+      "project_ids": ["project-1"]
+    },
+    "replace-with-admin-demo-token": {
+      "user_id": "admin-1",
+      "tenant_id": "tenant-1",
+      "role": "project_admin",
+      "project_ids": ["project-1"]
+    }
+  }
+}

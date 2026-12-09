@@ -1,13 +1,19 @@
 # 多服务共用 Python 后端运行镜像（业务服务 / 模型网关 / 检索 / MCP / Agent）
 FROM python:3.12-slim
 
+ARG PIP_INDEX_URL=""
+
 WORKDIR /srv/rda
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir -r requirements.txt
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+      python -m pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt; \
+    else \
+      python -m pip install --no-cache-dir -r requirements.txt; \
+    fi
 
 COPY app ./app
 COPY services ./services

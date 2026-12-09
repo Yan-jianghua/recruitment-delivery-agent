@@ -3,7 +3,7 @@
  * 令牌仅存于当前浏览器内存状态，不硬编码真实凭据。
  */
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 export interface MeIdentity {
   user_id: string;
