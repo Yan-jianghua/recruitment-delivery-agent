@@ -1,0 +1,54 @@
+{
+  "realm": "rda-tenant-1",
+  "enabled": true,
+  "displayName": "RDA Synthetic Tenant 1 (Demo)",
+  "clients": [
+    {
+      "clientId": "rda-web",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ]
+    },
+    {
+      "clientId": "rda-api",
+      "enabled": true,
+      "bearerOnly": true
+    }
+  ],
+  "roles": {
+    "realm": [
+      { "name": "recruiter" },
+      { "name": "project_admin" },
+      { "name": "auditor" }
+    ]
+  },
+  "users": [
+    {
+      "username": "user-a",
+      "enabled": true,
+      "attributes": {
+        "tenant_id": ["tenant-1"],
+        "project_ids": ["project-1"]
+      },
+      "realmRoles": ["recruiter"]
+    },
+    {
+      "username": "admin-1",
+      "enabled": true,
+      "attributes": {
+        "tenant_id": ["tenant-1"],
+        "project_ids": ["project-1"]
+      },
+      "realmRoles": ["project_admin"]
+    }
+  ]
+}
