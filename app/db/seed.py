@@ -79,6 +79,9 @@ def seed(session: Session) -> None:
                 tenant_id="tenant-1", id="user-a", role="recruiter", status="active"
             ),
             UserRow(
+                tenant_id="tenant-1", id="user-b", role="recruiter", status="active"
+            ),
+            UserRow(
                 tenant_id="tenant-1",
                 id="admin-1",
                 role="project_admin",
@@ -150,6 +153,9 @@ def seed(session: Session) -> None:
         [
             JobOrderMemberRow(
                 tenant_id="tenant-1", job_order_id="project-1", user_id="user-a"
+            ),
+            JobOrderMemberRow(
+                tenant_id="tenant-1", job_order_id="project-2", user_id="user-b"
             ),
             JobOrderMemberRow(
                 tenant_id="tenant-1", job_order_id="project-1", user_id="admin-1"

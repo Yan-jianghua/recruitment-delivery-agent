@@ -58,6 +58,11 @@ def test_status_code(
     assert response.status_code == expected_status
 
 
+def _headers_without_request_id(headers: dict[str, str]) -> dict[str, str]:
+    """比较响应头是否完全一致时排除每次请求唯一生成的 x-request-id。"""
+    return {k.lower(): v for k, v in headers.items() if k.lower() != "x-request-id"}
+
+
 def test_other_tenant_and_missing_candidate_get_identical_404(
     client: TestClient,
 ) -> None:
@@ -67,7 +72,11 @@ def test_other_tenant_and_missing_candidate_get_identical_404(
     missing = client.get(resume_url("cand-404"), headers=EMPLOYEE_A_HEADERS)
     assert other_tenant.status_code == missing.status_code == 404
     assert other_tenant.json() == missing.json()
-    assert other_tenant.headers == missing.headers
+    assert "x-request-id" in other_tenant.headers
+    assert "x-request-id" in missing.headers
+    assert _headers_without_request_id(
+        dict(other_tenant.headers)
+    ) == _headers_without_request_id(dict(missing.headers))
 
 
 # 和"同意书已撤回"（cand-4）比较的另外三种拒绝：
@@ -83,7 +92,9 @@ def test_denials_look_the_same_as_withdrawn_consent(
     other = client.get(resume_url(candidate_id), headers=EMPLOYEE_A_HEADERS)
     assert other.status_code == withdrawn.status_code == 403
     assert other.json() == withdrawn.json()
-    assert other.headers == withdrawn.headers
+    assert _headers_without_request_id(
+        dict(other.headers)
+    ) == _headers_without_request_id(dict(withdrawn.headers))
 
 
 def test_request_without_token_is_401(client: TestClient) -> None:

@@ -1,82 +1,67 @@
 """数据库表模型：每个类代表一张表，类的每个对象代表表里的一行。
 
-表的设计见 docs/10_B0数据表设计.md，这个文件把那份设计用 Python 写出来。
-类名都以 Row（行）结尾，和 app/domain/models.py 里门卫用的数据类区分开：
-- CandidateRow：数据库 candidates 表里的一行，属性和表的列一一对应；
-- Candidate：门卫判断时用的候选人，只装判断需要的信息，不认识数据库。
-把数据库里的一行变成门卫用的对象，是 W8 仓库（repository）的工作。
+表的设计分两批：
+1. 基础 B0 九张表（见 docs/10_B0数据表设计.md，对应首个迁移 30e0d9b87d1d）：
+   tenants、users、client_companies、job_orders、candidates、
+   consent_records、resume_versions、resource_acls、job_order_members。
+2. 完整 B0~B3 业务与治理表（对应第二个迁移 8f3a1c9e4b20）：
+   audit_events、job_requirements、documents、document_versions、document_acls、
+   document_chunks、ingestion_jobs、connector_sync_states、agent_runs、
+   agent_checkpoints、approval_requests、shortlist_entries。
 """
 
-# typing 是标准库里放类型标注工具的模块。ClassVar 标注"类变量"：
-# 属于整个类、所有对象共用的变量（用法见下面的 Base 类）。
 from typing import ClassVar
 
-# sqlalchemy 是第三方库，版本固定在 requirements.txt 里。这里导入建表用的零件：
-# CheckConstraint  检查约束（CHECK）：限制一列只能填哪些值
-# MetaData         所有表的"总目录"，约束的命名规则也登记在这里
-# Text             PostgreSQL 的 text 类型：不限长度的文字
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     MetaData,
     Text,
     UniqueConstraint,
 )
-
-# sqlalchemy.orm 是 SQLAlchemy 里负责"类 ↔ 表"对应的部分（ORM）。
-# DeclarativeBase  所有表模型的父类：继承它的类，都会被登记成一张表
-# Mapped           类型标注：Mapped[str] 表示"这个属性对应表里的一列，值是 str"
-# mapped_column    给这一列加设置，比如是不是主键
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-# 约束的命名规则。%(...)s 是占位符，建表时换成真实的名字：
-#   table_name      表名
-#   column_0_N_name 约束用到的所有列名，用下划线连起来
-#   constraint_name CheckConstraint 里 name= 写的名字
-# 这套规则和 PostgreSQL 自己给约束起名的习惯一样，所以报错里的约束名
-# 和 docs/10 实测记录里的一模一样。W8 用 Alembic 修改约束时，也要靠名字找到它。
+# 约束命名规则，与 PostgreSQL 默认命名习惯对齐，便于 Alembic 升级与降级定位约束
 NAMING_CONVENTION = {
-    "pk": "%(table_name)s_pkey",  # 主键（primary key），例如 users_pkey
-    "fk": "%(table_name)s_%(column_0_N_name)s_fkey",  # 外键（foreign key）
-    "uq": "%(table_name)s_%(column_0_N_name)s_key",  # 唯一约束（unique）
-    "ck": "%(table_name)s_%(constraint_name)s_check",  # 检查约束（check）
+    "pk": "%(table_name)s_pkey",
+    "fk": "%(table_name)s_%(column_0_N_name)s_fkey",
+    "uq": "%(table_name)s_%(column_0_N_name)s_key",
+    "ck": "%(table_name)s_%(constraint_name)s_check",
 }
 
 
 class Base(DeclarativeBase):
     """所有表模型的共同父类。"""
 
-    # 所有表都登记在这个 metadata 里，并使用上面的命名规则。
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
-    # 标注成 Mapped[str] 的列，在数据库里一律建成 text 类型。
-    # 不写这一行，SQLAlchemy 默认建成 varchar；设计里文字列统一用 text。
-    # ClassVar：这是整个类共用的设置，不是每个对象各有一份的数据。
-    # 不标的话 ruff 会报 RUF012，担心有人误以为这个字典每个对象各有一份。
+    # 标注成 Mapped[str] 的列统一建成 text 类型
     type_annotation_map: ClassVar = {str: Text()}
+
+
+# =====================================================================
+# 第一批：基础 B0 九张表（RDA-B0-001）
+# =====================================================================
 
 
 class TenantRow(Base):
     """tenants 表：招聘公司（租户）。"""
 
-    # 这个类对应数据库里的哪张表。
     __tablename__ = "tenants"
-    # 整张表的附加设置（约束等），必须写成元组；只有一项时，结尾的逗号不能省。
     __table_args__ = (
         CheckConstraint("status IN ('active', 'disabled')", name="status"),
     )
 
-    # 写法：属性名: Mapped[类型] = mapped_column(设置)。属性名就是列名。
-    # primary_key=True 表示这一列是主键。
     id: Mapped[str] = mapped_column(primary_key=True)
-    # 没有额外设置的列，只写标注。
-    # 写的是 Mapped[str] 而不是 Mapped[str | None]，所以这一列不许为空（NOT NULL）。
     name: Mapped[str]
     status: Mapped[str]
 
 
 class UserRow(Base):
-    """users表：招聘公司的员工（招聘顾问，项目管理员）"""
+    """users 表：招聘公司的员工（招聘顾问、项目管理员）。"""
 
     __tablename__ = "users"
     __table_args__ = (
@@ -91,12 +76,13 @@ class UserRow(Base):
 
 
 class ClientCompanyRow(Base):
-    """client_companies 表：客户公司(把职位交给招聘公司去招人的公司)"""
+    """client_companies 表：客户公司（把职位交给招聘公司去招人的甲方）。"""
 
     __tablename__ = "client_companies"
     __table_args__ = (
         CheckConstraint("status IN ('active', 'disabled')", name="status"),
     )
+
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
     id: Mapped[str] = mapped_column(primary_key=True)
     name: Mapped[str]
@@ -108,9 +94,6 @@ class JobOrderRow(Base):
 
     __tablename__ = "job_orders"
     __table_args__ = (
-        # 两列外键：第一个列表是本表的列，第二个列表是对方表的列，按位置一一对应。
-        # (tenant_id, client_company_id) 必须是 client_companies 里已有的 (tenant_id, id)，
-        # 所以职位订单挂不到别的招聘公司的客户公司下面。
         ForeignKeyConstraint(
             ["tenant_id", "client_company_id"],
             ["client_companies.tenant_id", "client_companies.id"],
@@ -129,7 +112,6 @@ class CandidateRow(Base):
 
     __tablename__ = "candidates"
     __table_args__ = (
-        # 两列外键：(tenant_id, job_order_id) 必须是 job_orders 里已有的 (tenant_id, id)。
         ForeignKeyConstraint(
             ["tenant_id", "job_order_id"],
             ["job_orders.tenant_id", "job_orders.id"],
@@ -143,7 +125,6 @@ class CandidateRow(Base):
     tenant_id: Mapped[str] = mapped_column(primary_key=True)
     id: Mapped[str] = mapped_column(primary_key=True)
     job_order_id: Mapped[str]
-    # 同意状态只是摘要，门卫只看 consent_records 表；两边要改就在同一个事务里一起改。
     consent_status: Mapped[str]
     status: Mapped[str]
 
@@ -157,8 +138,7 @@ class ConsentRecordRow(Base):
             ["tenant_id", "candidate_id"],
             ["candidates.tenant_id", "candidates.id"],
         ),
-        # 唯一约束：这 4 列的组合不能重复。同一个候选人、同一个用途、同一版只能有一行，
-        # 这是 RDA-008（重复提交同一版本要幂等）在数据库这一层的保险。
+        # 唯一约束：同一个候选人、同一个用途、同一版只能有一行（RDA-008 幂等保障）
         UniqueConstraint("tenant_id", "candidate_id", "purpose", "version"),
         CheckConstraint("purpose IN ('resume_review')", name="purpose"),
         CheckConstraint("scope IN ('tenant')", name="scope"),
@@ -172,7 +152,6 @@ class ConsentRecordRow(Base):
     purpose: Mapped[str]
     scope: Mapped[str]
     status: Mapped[str]
-    # Mapped[int]：整数列，数据库里建成 integer。版本号要按数字比大小，所以不用文字。
     version: Mapped[int]
 
 
@@ -185,7 +164,6 @@ class ResumeVersionRow(Base):
             ["tenant_id", "candidate_id"],
             ["candidates.tenant_id", "candidates.id"],
         ),
-        # 同一个候选人不能有两个"第 1 版"。
         UniqueConstraint("tenant_id", "candidate_id", "version_no"),
         CheckConstraint("version_no >= 1", name="version_no"),
         CheckConstraint("source IN ('upload', 'job_board')", name="source"),
@@ -197,9 +175,7 @@ class ResumeVersionRow(Base):
     candidate_id: Mapped[str]
     version_no: Mapped[int]
     source: Mapped[str]
-    # 简历正文：查看简历接口要返回它。
     content: Mapped[str]
-    # 正文的"指纹"：正文一样，指纹就一样，用来发现重复上传。
     content_hash: Mapped[str]
     status: Mapped[str]
 
@@ -209,7 +185,6 @@ class ResourceAclRow(Base):
 
     __tablename__ = "resource_acls"
     __table_args__ = (
-        # 被授权的员工 (tenant_id, subject_id) 必须是 users 里已有的 (tenant_id, id)。
         ForeignKeyConstraint(
             ["tenant_id", "subject_id"],
             ["users.tenant_id", "users.id"],
@@ -220,16 +195,12 @@ class ResourceAclRow(Base):
         CheckConstraint("version >= 1", name="version"),
     )
 
-    # 5 列合起来是主键：同一个员工对同一个资源的同一个动作只有一行，所以没有 id 列。
     tenant_id: Mapped[str] = mapped_column(primary_key=True)
     resource_type: Mapped[str] = mapped_column(primary_key=True)
-    # resource_id 不建外键：它以后可能指向不同的表，而一个外键只能指向一张表。
-    # 数据库不检查它存不存在，写授权的程序要自己检查。
     resource_id: Mapped[str] = mapped_column(primary_key=True)
     subject_id: Mapped[str] = mapped_column(primary_key=True)
     action: Mapped[str] = mapped_column(primary_key=True)
     status: Mapped[str]
-    # 这条授权的版本，每改一次加 1，方便审计时说清"依据的是哪一版"。
     version: Mapped[int]
 
 
@@ -238,7 +209,6 @@ class JobOrderMemberRow(Base):
 
     __tablename__ = "job_order_members"
     __table_args__ = (
-        # 两个外键共用同一个 tenant_id：职位订单和员工必须属于同一家招聘公司。
         ForeignKeyConstraint(
             ["tenant_id", "job_order_id"],
             ["job_orders.tenant_id", "job_orders.id"],
@@ -249,7 +219,369 @@ class JobOrderMemberRow(Base):
         ),
     )
 
-    # 3 列合起来是主键：同一个员工在同一个职位订单里只登记一次。
     tenant_id: Mapped[str] = mapped_column(primary_key=True)
     job_order_id: Mapped[str] = mapped_column(primary_key=True)
     user_id: Mapped[str] = mapped_column(primary_key=True)
+
+
+# =====================================================================
+# 第二批：审计、职位解析、权限治理 RAG、连接器、Agent 与受控写入表
+# =====================================================================
+
+
+class AuditEventRow(Base):
+    """audit_events 表：追加写（不可修改）的统一安全与业务审计事件。
+
+    禁止记录访问令牌、密钥或简历/文档正文全文。
+    """
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('allow', 'deny', 'error', 'executed', 'compensated')",
+            name="decision",
+        ),
+        Index("ix_audit_events_tenant_request", "tenant_id", "request_id"),
+    )
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str]
+    request_id: Mapped[str]
+    trace_id: Mapped[str]
+    actor_id: Mapped[str]
+    actor_role: Mapped[str]
+    resource_type: Mapped[str]
+    resource_id: Mapped[str]
+    action: Mapped[str]
+    decision: Mapped[str]
+    reason: Mapped[str]
+    policy_version: Mapped[str]
+    detail_json: Mapped[str]
+    created_at: Mapped[str]
+
+
+class JobRequirementRow(Base):
+    """job_requirements 表：结构化职位解析结果（HR-01 / W16）。"""
+
+    __tablename__ = "job_requirements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "job_order_id"],
+            ["job_orders.tenant_id", "job_orders.id"],
+        ),
+        CheckConstraint("min_years >= 0", name="min_years"),
+        CheckConstraint("version >= 1", name="version"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_order_id: Mapped[str]
+    title: Mapped[str]
+    raw_jd: Mapped[str]
+    must_have_skills_json: Mapped[str]
+    nice_to_have_skills_json: Mapped[str]
+    min_years: Mapped[int]
+    education: Mapped[str]
+    location: Mapped[str]
+    salary_range: Mapped[str]
+    shift_info: Mapped[str]
+    language_req: Mapped[str]
+    certifications_json: Mapped[str]
+    forbidden_conditions_json: Mapped[str]
+    pending_confirmation_json: Mapped[str]
+    field_sources_json: Mapped[str]
+    client_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int]
+    created_at: Mapped[str]
+
+
+class DocumentRow(Base):
+    """documents 表：知识库文档主表（docs/02 ADR-03 & 状态机）。"""
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
+        CheckConstraint(
+            "status IN ('received', 'parsing', 'indexing', 'ready', 'failed', 'revoked')",
+            name="status",
+        ),
+        CheckConstraint(
+            "classification IN ('internal', 'confidential', 'restricted')",
+            name="classification",
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    source_system: Mapped[str]
+    status: Mapped[str]
+    classification: Mapped[str]
+    created_by: Mapped[str]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class DocumentVersionRow(Base):
+    """document_versions 表：不可变文档版本，保存规范化文本与内容哈希。"""
+
+    __tablename__ = "document_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+        ),
+        UniqueConstraint("tenant_id", "document_id", "version_no"),
+        CheckConstraint("version_no >= 1", name="version_no"),
+        CheckConstraint("line_count >= 1", name="line_count"),
+        CheckConstraint(
+            "status IN ('active', 'revoked', 'failed')",
+            name="status",
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    document_id: Mapped[str]
+    version_no: Mapped[int]
+    storage_key: Mapped[str]
+    content_hash: Mapped[str]
+    normalized_text: Mapped[str]
+    line_count: Mapped[int]
+    status: Mapped[str]
+    error_message: Mapped[str | None]
+    as_of: Mapped[str]
+    created_at: Mapped[str]
+
+
+class DocumentAclRow(Base):
+    """document_acls 表：文档级阅读授权。管理员不自动获得正文阅读权。"""
+
+    __tablename__ = "document_acls"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+        ),
+        CheckConstraint("subject_type IN ('user')", name="subject_type"),
+        CheckConstraint("permission IN ('read')", name="permission"),
+        CheckConstraint("status IN ('active', 'revoked')", name="status"),
+        CheckConstraint("version >= 1", name="version"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    document_id: Mapped[str] = mapped_column(primary_key=True)
+    subject_type: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    permission: Mapped[str] = mapped_column(primary_key=True)
+    status: Mapped[str]
+    version: Mapped[int]
+    updated_at: Mapped[str]
+
+
+class DocumentChunkRow(Base):
+    """document_chunks 表：按行号定位的可检索片段，保存行范围、span_hash 与向量。"""
+
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "version_id"],
+            ["document_versions.tenant_id", "document_versions.id"],
+        ),
+        CheckConstraint("start_line >= 1", name="start_line"),
+        CheckConstraint("end_line >= start_line", name="end_line"),
+        Index("ix_document_chunks_tenant_doc", "tenant_id", "document_id"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    document_id: Mapped[str]
+    version_id: Mapped[str]
+    chunk_index: Mapped[int]
+    start_line: Mapped[int]
+    end_line: Mapped[int]
+    text: Mapped[str]
+    span_hash: Mapped[str]
+    embedding_json: Mapped[str]
+    # 候选人简历分块时绑定 candidate_id 和 job_order_id，供 HR-02/W25 候选人证据检索使用
+    candidate_id: Mapped[str | None]
+    job_order_id: Mapped[str | None]
+    created_at: Mapped[str]
+
+
+class IngestionJobRow(Base):
+    """ingestion_jobs 表：后台导入任务状态机，支持租约防覆盖与失败恢复（RDA-B0-10）。"""
+
+    __tablename__ = "ingestion_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'received', 'parsing', 'indexing', 'ready', 'failed', 'cancelled')",
+            name="status",
+        ),
+        CheckConstraint("lease_version >= 1", name="lease_version"),
+        CheckConstraint("attempts >= 0", name="attempts"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    document_id: Mapped[str]
+    version_no: Mapped[int]
+    status: Mapped[str]
+    lease_owner: Mapped[str]
+    lease_version: Mapped[int]
+    attempts: Mapped[int]
+    error_message: Mapped[str | None]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class ConnectorSyncStateRow(Base):
+    """connector_sync_states 表：B1 模拟只读连接器的游标、映射版本与故障状态。"""
+
+    __tablename__ = "connector_sync_states"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
+        CheckConstraint(
+            "status IN ('idle', 'running', 'succeeded', 'failed')",
+            name="status",
+        ),
+        CheckConstraint("retry_count >= 0", name="retry_count"),
+        CheckConstraint("records_synced >= 0", name="records_synced"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    connector_id: Mapped[str] = mapped_column(primary_key=True)
+    source_system: Mapped[str]
+    version: Mapped[str]
+    field_mapping_version: Mapped[str]
+    cursor: Mapped[str]
+    last_success_at: Mapped[str | None]
+    status: Mapped[str]
+    failure_code: Mapped[str | None]
+    retry_count: Mapped[int]
+    records_synced: Mapped[int]
+    updated_at: Mapped[str]
+
+
+class AgentRunRow(Base):
+    """agent_runs 表：招聘交付 Agent 的运行主记录（W30 / W34）。"""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'awaiting_approval', 'completed', 'failed', 'rejected')",
+            name="status",
+        ),
+        CheckConstraint("step_count >= 0", name="step_count"),
+        CheckConstraint("max_steps >= 1", name="max_steps"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_order_id: Mapped[str]
+    actor_id: Mapped[str]
+    status: Mapped[str]
+    current_step: Mapped[str]
+    step_count: Mapped[int]
+    max_steps: Mapped[int]
+    total_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    request_id: Mapped[str]
+    state_json: Mapped[str]
+    result_json: Mapped[str]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class AgentCheckpointRow(Base):
+    """agent_checkpoints 表：LangGraph 风格的状态检查点，支持中断与重启恢复（W34）。"""
+
+    __tablename__ = "agent_checkpoints"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["agent_runs.tenant_id", "agent_runs.id"],
+        ),
+        UniqueConstraint("tenant_id", "run_id", "step_no"),
+        CheckConstraint("step_no >= 1", name="step_no"),
+    )
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str]
+    run_id: Mapped[str]
+    step_no: Mapped[int]
+    node_name: Mapped[str]
+    status: Mapped[str]
+    state_snapshot_json: Mapped[str]
+    created_at: Mapped[str]
+
+
+class ApprovalRequestRow(Base):
+    """approval_requests 表：B3 受控写入审批单（plan→preview→approve→execute→verify→compensate）。"""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key"),
+        CheckConstraint(
+            "action_type IN ('add_to_shortlist', 'create_follow_up_task', 'send_recommendation_preview')",
+            name="action_type",
+        ),
+        CheckConstraint(
+            "status IN ('pending_approval', 'approved', 'rejected', 'executed', 'verified', 'compensated', 'failed')",
+            name="status",
+        ),
+        CheckConstraint("object_version >= 1", name="object_version"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    idempotency_key: Mapped[str]
+    payload_hash: Mapped[str]
+    action_type: Mapped[str]
+    target_system: Mapped[str]
+    target_resource_type: Mapped[str]
+    target_resource_id: Mapped[str]
+    object_version: Mapped[int]
+    policy_version: Mapped[str]
+    preview_json: Mapped[str]
+    status: Mapped[str]
+    requested_by: Mapped[str]
+    approved_by: Mapped[str | None]
+    decision_comment: Mapped[str | None]
+    execution_result_json: Mapped[str | None]
+    compensation_result_json: Mapped[str | None]
+    request_id: Mapped[str]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class ShortlistEntryRow(Base):
+    """shortlist_entries 表：受控写入的目标业务表，仅通过审批执行写入，并支持幂等补偿回滚。"""
+
+    __tablename__ = "shortlist_entries"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "job_order_id"],
+            ["job_orders.tenant_id", "job_orders.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "candidate_id"],
+            ["candidates.tenant_id", "candidates.id"],
+        ),
+        CheckConstraint("status IN ('active', 'reverted')", name="status"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_order_id: Mapped[str]
+    candidate_id: Mapped[str]
+    approval_id: Mapped[str]
+    status: Mapped[str]
+    recommendation_summary: Mapped[str]
+    citations_json: Mapped[str]
+    created_by: Mapped[str]
+    created_at: Mapped[str]
+    updated_at: Mapped[str]
