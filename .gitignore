@@ -27,3 +27,5 @@ __pycache__/
 .mypy_cache/
 local/demo_tokens.json
 pytest-of-*/
+frontend/node_modules/
+frontend/dist/

@@ -1,18 +1,40 @@
 name: CI
 
-on: push
+on:
+  push:
+  pull_request:
+
 permissions:
   contents: read
 
 jobs:
   checks:
     runs-on: ubuntu-latest
-    steps:
 
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: rda
+          POSTGRES_PASSWORD: rda_ci_password
+          POSTGRES_DB: rda_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rda -d rda_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      RDA_DATABASE_URL: postgresql+psycopg://rda:rda_ci_password@127.0.0.1:5432/rda_test
+      RDA_TEST_DATABASE_URL: postgresql+psycopg://rda:rda_ci_password@127.0.0.1:5432/rda_test
+
+    steps:
       - name: 下载代码
         uses: actions/checkout@v7
 
-      - name: 安装Python
+      - name: 安装 Python 3.12
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -20,15 +42,26 @@ jobs:
       - name: 安装依赖
         run: python -m pip install -r requirements.txt
 
-      - name: Ruff 检查
+      - name: 验证 Alembic 迁移升降级
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+
+      - name: Ruff 代码检查
         run: python -m ruff check .
 
-      - name: 格式检查
+      - name: Ruff 格式检查
         run: python -m ruff format --check .
 
-      - name: 类型检查
-        run: python -m mypy app tests
+      - name: Mypy 静态类型检查
+        run: python -m mypy app services tests evals
 
-      - name: 测试
-        run: python -m pytest
+      - name: Pytest 全量单元测试与 PostgreSQL 集成测试
+        run: python -m pytest -v
 
+      - name: 运行合成评测集
+        run: |
+          python -m evals.eval_job_parse
+          python -m evals.eval_rag
+          python -m evals.eval_agent

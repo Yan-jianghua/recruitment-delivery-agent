@@ -1,19 +1,175 @@
 name: rda
 
 services:
+  # PostgreSQL 18 + pgvector（权限元数据、业务表、向量与全文混合检索）
   db:
-    image: postgres:18
-
+    image: pgvector/pgvector:pg18
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-
+      POSTGRES_USER: ${POSTGRES_USER:-rda}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-rda}
     ports:
       - "127.0.0.1:5432:5432"
-
     volumes:
       - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rda} -d ${POSTGRES_DB:-rda}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Redis（后台异步导入与队列支撑）
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # B1 企业 OIDC 身份提供方（Keycloak，使用合成演示 Realm；启用 profile=full 时拉起）
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    profiles: ["full"]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me}
+    volumes:
+      - ./infra/keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # 1. 模型网关服务（唯一持有模型厂商 API Key，提供 OpenAI 兼容对话/向量/重排）
+  model-gateway:
+    build: .
+    command: ["python", "-m", "uvicorn", "services.model_gateway.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      MGW_INTERNAL_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
+      MGW_MOCK_MODE: ${MGW_MOCK_MODE:-true}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 2. 独立权限治理检索服务
+  retrieval:
+    build: .
+    command: ["python", "-m", "uvicorn", "services.retrieval.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
+    depends_on:
+      model-gateway:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 3. MCP 工具服务（T0~T3 分级与权限复验）
+  mcp-tools:
+    build: .
+    command: ["python", "-m", "uvicorn", "services.mcp_tools.main:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8003:8003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 4. LangGraph 风格招聘交付 Agent 服务
+  agent:
+    build: .
+    command: ["python", "-m", "uvicorn", "services.agent.main:app", "--host", "0.0.0.0", "--port", "8004"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
+      RDA_MODEL_GATEWAY_URL: http://model-gateway:8001
+      RDA_MCP_SERVICE_URL: http://mcp-tools:8003
+    depends_on:
+      db:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+      mcp-tools:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8004:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 5. 主业务与认证 API 服务
+  api:
+    build: .
+    command: ["sh", "-c", "python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      RDA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rda}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-rda}
+      RDA_INTERNAL_SERVICE_TOKEN: ${RDA_INTERNAL_SERVICE_TOKEN:-dev-internal-service-token}
+      RDA_MODEL_GATEWAY_URL: http://model-gateway:8001
+      RDA_RETRIEVAL_SERVICE_URL: http://retrieval:8002
+      RDA_MCP_SERVICE_URL: http://mcp-tools:8003
+      RDA_AGENT_SERVICE_URL: http://agent:8004
+      RDA_REDIS_URL: redis://redis:6379/0
+      RDA_JWT_SECRET: ${RDA_JWT_SECRET:-}
+      RDA_DEMO_TOKENS_FILE: /srv/rda/local/demo_tokens.json
+    volumes:
+      - ./local:/srv/rda/local:ro
+      - private_storage:/srv/rda/data/private_storage
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+      retrieval:
+        condition: service_healthy
+      mcp-tools:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 6. React + TypeScript 前端控制台
+  frontend:
+    build: ./frontend
+    profiles: ["full"]
+    environment:
+      VITE_API_BASE_URL: http://127.0.0.1:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:5173"
 
 volumes:
   pgdata:
+  private_storage:

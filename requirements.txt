@@ -1,18 +1,19 @@
 fastapi==0.162.2
-# 认证模块直接使用 Pydantic，记录当前已经安装的版本。
+# 认证模块与结构化输出直接使用 Pydantic，记录当前已安装版本。
 pydantic==2.14.3
 uvicorn==0.54.0
 # 数据库：SQLAlchemy 把 Python 类和数据表对应起来；psycopg 是连接 PostgreSQL 的驱动。
-# [binary]：连同编译好的 PostgreSQL 客户端库一起装，电脑上不用另外安装 PostgreSQL。
 sqlalchemy==2.1.10
 psycopg[binary]==3.3.9
-#迁移：把数据库结构的每一次改动记成一个版本，可以按顺序升级或降级
+# 迁移：把数据库结构的每一次改动记成一个版本，可以按顺序升级或降级。
 alembic==1.20.1
-# 配置：从环境变量和 .env 文件读取配置（比如数据库地址），密码不用写进代码。
+# 配置：从环境变量和 .env 文件读取配置，密码与 API Key 不写进代码。
 pydantic-settings==2.16.4
+# 可观测性：OpenTelemetry API 埋点（与 request_id / trace_id 关联）。
+opentelemetry-api==1.45.2
 pytest==9.2.0
 httpx==0.28.1
 
-#开发时所用工具不需要部署Docker
-Ruff ==0.17.4
-mypy == 2.4.1
+# 开发与 CI 检查工具
+Ruff==0.17.4
+mypy==2.4.1
