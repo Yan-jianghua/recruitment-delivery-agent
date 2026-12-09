@@ -1,30 +1,64 @@
-"""程序入口：创建 FastAPI 应用，并登记接口。
+"""业务与认证服务入口：创建 FastAPI 应用、挂载中间件、CORS 与全部 B0~B3 业务路由。
 
-启动服务的命令是 uvicorn app.main:app，
-意思是"运行 app/main.py 这个模块里名叫 app 的对象"。
+启动命令：uvicorn app.main:app --port 8000
 """
 
-# 从第三方库 fastapi 导入 FastAPI 类。它负责把网址对应到函数、自动处理 JSON，
-# 还会生成接口文档（服务启动后访问 /docs 就能看到）。
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-# 我们自己的代码：app/api/me.py 这个模块，里面的接口登记在 me.router 上。
-from app.api import candidates, me
+from app.api import (
+    agent,
+    approvals,
+    audit,
+    candidates,
+    connectors,
+    documents,
+    ingestion,
+    jobs,
+    me,
+)
+from app.observability import RequestIdMiddleware
 
-# 调用 FastAPI 类，创建应用对象，存进变量 app。title 是接口文档页面上显示的标题。
-app = FastAPI(title="recruitment Delivery Agent")
+app = FastAPI(
+    title="Recruitment Delivery Agent",
+    version="1.0.0",
+    description="企业级招聘职位交付与候选人证据 Agent（先授权后检索、默认只读、人工审批写入）",
+)
 
-# include_router：把 me.py 里登记的接口挂到 app 上；
-# prefix="/api/v1"：给这些接口的网址统一加上前缀，/me 就变成了 /api/v1/me。
-app.include_router(me.router, prefix="/api/v1")
+# 仅允许本地前端开发地址跨域访问（W40 安全基线）
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Request-Id",
+        "X-Trace-Id",
+        "X-Document-Title",
+    ],
+    expose_headers=["X-Request-Id"],
+)
 
-app.include_router(candidates.router, prefix="/api/v1")
+# 为每个请求注入 request_id 与 trace_id，响应头返回 X-Request-Id
+app.add_middleware(RequestIdMiddleware, service_name="rda-api")
+
+app.include_router(me.router, prefix="/api/v1", tags=["Identity"])
+app.include_router(candidates.router, prefix="/api/v1", tags=["Candidates & Consent"])
+app.include_router(jobs.router, prefix="/api/v1", tags=["Job Parsing"])
+app.include_router(documents.router, prefix="/api/v1", tags=["Permission RAG"])
+app.include_router(ingestion.router, prefix="/api/v1", tags=["Async Ingestion"])
+app.include_router(connectors.router, prefix="/api/v1", tags=["B1 Connectors"])
+app.include_router(agent.router, prefix="/api/v1", tags=["B2 Recruitment Agent"])
+app.include_router(approvals.router, prefix="/api/v1", tags=["B3 Controlled Writes"])
+app.include_router(audit.router, prefix="/api/v1", tags=["Audit"])
 
 
-# @app.get("/health") 是装饰器：把紧挨着的下一个函数登记成"GET /health"接口。
-# 有人用 GET 方法访问 /health，FastAPI 就调用 health()，再把返回值转成 JSON 发回去。
-# -> dict[str, str]：返回"键和值都是字符串"的字典；FastAPI 还会按这个类型检查返回值。
 @app.get("/health")
 def health() -> dict[str, str]:
-    # 健康检查：能返回结果，就说明服务还活着。部署后，监控程序会定时访问它。
+    """健康检查：容器编排与监控定时探测。"""
     return {"status": "ok"}
