@@ -1,21 +1,16 @@
 # 开发流程与进度
 ## 当前活动任务
 
-- 编号：RDA-B0-001。
-- 目标：建立招聘职位交付 Agent 的安全底座：身份、租户、候选人同意、资源 ACL 和最小数据模型。
-- 状态：DOING。
-- 当前岗位：产品与技术负责人。
-- 操作者：开发者亲手操作，导师讲解和核验。
-- 起点：main，提交 d8c58ba。
-- 任务分支：feat/rda-b0-001-persistence（用于第三次合并，从 main 88c873a 创建）。前两次合并用的 feat/rda-b0-001-security-foundation 和 feat/rda-b0-001-resume-api 都已在合并后删除。
-- 任务卡：docs/09_今日任务-2026-11-08.md。
-- 前项完成证据：RDA-B0-000 规划基线已通过 PR #2 合并。
-- 当前交付：第一次合并已完成（3 号 PR，main 9d7fad5，14 passed）。第二次合并已完成（4 号 PR，main 88c873a，46 passed，CI 通过），RDA-001~007 已有测试输出。第三次合并进行中：Docker 与 PostgreSQL、数据持久化、数据库迁移和 RDA-008。
-- 合并计划（2026-11-11 决定）：本任务分三次合并到 main，每次单独验收。
-  1. 门卫规则、测试与代码检查工具（RDA-001~006）：已完成。3 号 PR 于 2026-11-11 以 squash 方式合并，main 提交为 9d7fad5。
-  2. 查看简历接口、RDA-007 与 CI：已完成。4 号 PR 于 2026-11-19 以 squash 方式合并，main 提交为 88c873a。
-  3. 数据持久化、数据库迁移与 RDA-008：进行中，分支 feat/rda-b0-001-persistence。
-- 完成条件：三次合并全部完成后，8 个安全用例都有实际测试输出，代码和迁移可运行。
+- 编号：RDA-B0-001 至 B3 全阶段工程收官（W9～W42）。
+- 目标：在安全底座之上，完成多微服务架构（模型网关、权限治理 RAG、B1 JWT 与模拟只读连接器、B2 LangGraph Agent 与 MCP 工具、B3 受控审批与补偿回滚、异步导入 Worker、React 前端、Docker Compose 编排与合成评测）。
+- 状态：ENGINEERING_DONE（真实企业接入与甲方签收保持待验证）。
+- 任务分支：由 `feat/rda-b0-001-persistence` 完成全部工程开发并合入 `main`。
+- 完成证据：
+  - 21 张多租户数据库表与 2 个 Alembic 迁移（`30e0d9b87d1d` → `8f3a1c9e4b20`），已通过空库 `upgrade head` → `downgrade base` → `upgrade head` 实测；
+  - 自动化测试 `pytest`：**76 passed, 0 failed**（覆盖 RDA-001～008、越权/撤权、混合检索与重排降级、引用复验与拒答、JWT 四项校验、连接器断线回滚、MCP 分级与注入防御、Agent 断点恢复、审批幂等验证与补偿回滚）；
+  - 静态类型检查 `mypy app services tests evals`：**Success: no issues found in 64 source files**；
+  - 三套合成评测集实测通过（详见 `docs/B0-B3-ACCEPTANCE-REPORT.md`）；
+  - 架构决策记录补齐至 ADR-007，运行与回滚手册见 `docs/RUNBOOK.md`。
 
 ## 项目启动时的检查快照
 
